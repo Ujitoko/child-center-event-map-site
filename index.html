@@ -2,29 +2,57 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#005d73" />
     <meta name="description" content="関東の児童向けイベント（児童館・子育て支援等）をマップ上に表示。日付・地域・現在地で絞り込み。" />
     <meta property="og:title" content="こどもイベントマップ" />
     <meta property="og:description" content="関東の児童向けイベントをマップで探せる。今週末どこ行く？" />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="./icon-512.svg" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="./ogp.svg" />
+    <meta property="og:locale" content="ja_JP" />
+    <meta property="og:site_name" content="こどもイベントマップ" />
+    <meta property="og:url" content="https://ujitoko.github.io/child-center-event-map-site/" />
+    <link rel="canonical" href="https://ujitoko.github.io/child-center-event-map-site/" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="こどもイベントマップ" />
     <meta name="twitter:description" content="関東の児童向けイベントをマップで探せる。今週末どこ行く？" />
-    <meta name="twitter:image" content="./icon-512.svg" />
+    <meta name="twitter:image" content="./ogp.svg" />
+    <meta name="twitter:image:alt" content="こどもイベントマップ - 関東の児童向けイベントを地図で検索" />
     <title>こどもイベントマップ</title>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "こどもイベントマップ",
+      "description": "関東の児童向けイベント（児童館・子育て支援等）をマップ上に表示するWebアプリ",
+      "url": "https://ujitoko.github.io/child-center-event-map-site/",
+      "applicationCategory": "LifestyleApplication",
+      "operatingSystem": "All",
+      "inLanguage": "ja",
+      "areaServed": {
+        "@type": "Place",
+        "name": "関東地方",
+        "geo": { "@type": "GeoCoordinates", "latitude": 35.9, "longitude": 139.7 }
+      },
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "JPY" }
+    }
+    </script>
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" href="./icon-192.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      id="googleFonts"
       href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700&display=swap"
       rel="stylesheet"
+      media="print"
     />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+    <noscript>
+      <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700&display=swap" rel="stylesheet" />
+    </noscript>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5ber8NkR2v5Lgr1wVZwOL0iiEkIORZWXl8l5brFsdp49eFbPE" crossorigin="anonymous" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="anonymous" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" integrity="sha384-wgw+aLYNQ7dlhK47ZPK7FRACiq7ROZwgFNg0m04avm4CaXS+Z9Y7nMu8yNjBKYC+" crossorigin="anonymous" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -36,13 +64,13 @@
       <div class="sub" id="dateText">読み込み中...</div>
     </header>
 
-    <div class="mobile-tabs">
-      <button type="button" class="mobile-tab" data-tab="list">リスト</button>
-      <button type="button" class="mobile-tab active" data-tab="map">マップ</button>
+    <div class="mobile-tabs" role="tablist" aria-label="表示切替">
+      <button type="button" class="mobile-tab" data-tab="list" role="tab" aria-selected="false" aria-controls="side-panel">リスト</button>
+      <button type="button" class="mobile-tab active" data-tab="map" role="tab" aria-selected="true" aria-controls="map-panel">マップ</button>
     </div>
 
     <div class="layout">
-      <aside class="side">
+      <aside class="side" id="side-panel" role="tabpanel">
         <details class="controls-section" open>
           <summary class="controls-toggle">絞り込み</summary>
           <div class="controls">
@@ -64,7 +92,7 @@
               <button type="button" data-preset="next-weekend">来週末</button>
             </div>
 
-            <input type="text" id="searchInput" placeholder="イベント名・会場で検索…" />
+            <input type="text" id="searchInput" placeholder="イベント名・会場で検索…" aria-label="イベント名・会場で検索" />
 
             <details class="region-section" open>
               <summary class="region-filter-title">表示する地域</summary>
@@ -77,18 +105,33 @@
 
             <button type="button" id="nearbyBtn">現在地から近い順</button>
             <button type="button" id="resetBtn" class="reset-btn">条件リセット</button>
-            <p class="loading" id="status"></p>
+            <p class="loading" id="status" role="status" aria-live="polite"></p>
           </div>
         </details>
         <div class="list" id="list"></div>
       </aside>
-      <main>
-        <div id="map"></div>
+      <main id="map-panel" role="tabpanel">
+        <div id="map" aria-label="イベントマップ"></div>
       </main>
+      <div id="mapLoading" class="map-loading" aria-live="polite">
+        <div class="map-loading-inner">
+          <div class="spinner"></div>
+          <span>イベントデータを読み込み中…</span>
+        </div>
+      </div>
+      <div id="mapEmptyState" class="map-empty-state" style="display:none">
+        <p>表示するイベントがありません</p>
+        <p class="map-empty-hint">絞り込み条件を変更してみてください</p>
+      </div>
     </div>
 
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+    <footer class="site-footer">
+      <p>掲載情報は各公式サイトから自動取得しています。正確性・最新性は保証されません。必ず各イベントの「詳細ページ」リンクから公式サイトで最新情報をご確認ください。</p>
+      <p>掲載情報に関する削除依頼・お問い合わせは <a href="https://github.com/Ujitoko/child_center_event_map/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> までお願いします。</p>
+    </footer>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" integrity="sha384-eXVCORTRlv4FUUgS/xmOyr66XBVraen8ATNLMESp92FKXLAMiKkerixTiBvXriZr" crossorigin="anonymous"></script>
     <script src="./app.js"></script>
     <script>
       if ("serviceWorker" in navigator) {

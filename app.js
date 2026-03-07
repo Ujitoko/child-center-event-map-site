@@ -1,3 +1,7 @@
+// Google Fonts non-blocking activation (CSP-safe, no inline onload)
+const fontLink = document.getElementById("googleFonts");
+if (fontLink) fontLink.media = "all";
+
 const map = L.map("map").setView([35.9, 139.7], 8);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
@@ -14,7 +18,7 @@ const LocateControl = L.Control.extend({
     L.DomEvent.disableClickPropagation(btn);
     L.DomEvent.on(btn, "click", (e) => {
       L.DomEvent.preventDefault(e);
-      if (!navigator.geolocation) { alert("この端末では位置情報を利用できません"); return; }
+      if (!navigator.geolocation) { setStatus("この端末では位置情報を利用できません"); return; }
       const a = btn.querySelector("a");
       a.style.opacity = "0.5";
       navigator.geolocation.getCurrentPosition(
@@ -22,7 +26,7 @@ const LocateControl = L.Control.extend({
           a.style.opacity = "1";
           map.setView([pos.coords.latitude, pos.coords.longitude], 13);
         },
-        () => { a.style.opacity = "1"; alert("位置情報を取得できませんでした"); },
+        () => { a.style.opacity = "1"; setStatus("位置情報を取得できませんでした"); },
         { enableHighAccuracy: true, timeout: 10000 }
       );
     });
@@ -47,6 +51,7 @@ const eventPinIcon = L.divIcon({
   popupAnchor: [0, -34],
 });
 const MAX_LIST_RENDER = 250;
+const MAX_MARKERS = 5000;
 let lastFetchedItems = [];
 let lastDateText = "";
 let lastWarningText = "";
@@ -71,8 +76,48 @@ const regionFiltersEl = document.getElementById("regionFilters");
 const selectAllBtnEl = document.getElementById("selectAllBtn");
 const clearAllBtnEl = document.getElementById("clearAllBtn");
 
+// Event delegation for card clicks and keyboard (single listener)
+function handleCardActivation(card) {
+  const idx = Number(card.dataset.idx);
+  const entry = globalMarkerMap.get(idx);
+  if (entry) {
+    if (isMobile()) switchTab("map");
+    map.setView(entry.marker.getLatLng(), 16);
+    entry.marker.openPopup();
+  }
+}
+listEl.addEventListener("click", (ev) => {
+  if (ev.target.tagName === "A" || ev.target.closest(".share-btn")) return;
+  const card = ev.target.closest(".card");
+  if (card) handleCardActivation(card);
+});
+listEl.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" && ev.key !== " ") return;
+  const card = ev.target.closest(".card");
+  if (card) { ev.preventDefault(); handleCardActivation(card); }
+});
+
 function setStatus(text) {
   statusEl.textContent = text;
+}
+
+// Event categorization by title keywords
+const EVENT_CATEGORIES = [
+  { key: "story", label: "おはなし", re: /おはなし|読み聞かせ|絵本|紙芝居|ブックスタート/ },
+  { key: "craft", label: "工作", re: /工作|クラフト|ものづくり|手作り|制作/ },
+  { key: "music", label: "音楽", re: /リトミック|コンサート|音楽|うた|ミュージック|ピアノ/ },
+  { key: "sports", label: "運動", re: /体操|運動|スポーツ|プール|水泳|ヨガ|ダンス|サッカー/ },
+  { key: "baby", label: "乳幼児", re: /ベビー|赤ちゃん|乳幼児|0歳|１歳|ねんね|はいはい|よちよち|プレママ|マタニティ|離乳食/ },
+  { key: "food", label: "食育", re: /クッキング|料理|食育|おやつ|cooking|ごはん/ },
+  { key: "nature", label: "自然", re: /自然|虫|植物|畑|農|星|天体|科学|サイエンス/ },
+  { key: "consultation", label: "相談", re: /相談|計測|身体測定|健診|発達/ },
+];
+function categorizeEvent(title) {
+  if (!title) return null;
+  for (const cat of EVENT_CATEGORIES) {
+    if (cat.re.test(title)) return cat;
+  }
+  return null;
 }
 
 function summarizeBySource(items) {
@@ -366,31 +411,43 @@ function getDistanceGroupKey(km) {
   return `${DISTANCE_BRACKETS[DISTANCE_BRACKETS.length - 1]}km以上`;
 }
 
-let lastMarkerIds = "";
+let lastMarkerFingerprint = "";
 let globalMarkerMap = new Map();
+
+const mapEmptyStateEl = document.getElementById("mapEmptyState");
 
 function render(items, options = {}) {
   const autoFit = options.autoFit === true;
   const distCache = options.distCache || null;
+  const isError = options.isError === true;
   listEl.innerHTML = "";
+  if (mapEmptyStateEl) mapEmptyStateEl.style.display = "none";
 
   if (items.length === 0) {
     clearMarkers();
     globalMarkerMap = new Map();
-    lastMarkerIds = "";
-    listEl.innerHTML = '<p class="meta">条件に合うイベントは見つかりませんでした。</p>';
+    lastMarkerFingerprint = "";
+    listEl.textContent = "";
+    if (!isError) {
+      const emptyMsg = document.createElement("p");
+      emptyMsg.className = "meta";
+      emptyMsg.textContent = "条件に合うイベントは見つかりませんでした。";
+      listEl.appendChild(emptyMsg);
+      if (mapEmptyStateEl) mapEmptyStateEl.style.display = "";
+    }
     return;
   }
 
-  const currentMarkerIds = items.map(e => e.id).join("|");
-  const skipMarkers = currentMarkerIds === lastMarkerIds;
+  const markerFp = `${items.length}:${items[0]?.id || ""}:${items[items.length - 1]?.id || ""}`;
+  const skipMarkers = markerFp === lastMarkerFingerprint;
   const bounds = [];
 
   if (!skipMarkers) {
     clearMarkers();
     globalMarkerMap = new Map();
     const markers = [];
-    for (let i = 0; i < items.length; i += 1) {
+    const markerLimit = Math.min(items.length, MAX_MARKERS);
+    for (let i = 0; i < markerLimit; i += 1) {
       const e = items[i];
       const lat = parseFiniteCoord(e.lat);
       const lng = parseFiniteCoord(e.lng);
@@ -398,19 +455,44 @@ function render(items, options = {}) {
         const marker = L.marker([lat, lng], { icon: eventPinIcon });
         const popupEl = document.createElement("div");
         popupEl.className = "popup-content";
-        const shareAttr = navigator.share ? `<button type="button" class="popup-share-btn" data-popup-share="${i}">共有</button>` : "";
-        popupEl.innerHTML = `<div class="popup-title">${e.title}</div><div class="popup-meta">${formatStartForPopup(e)}</div><div class="popup-meta">${e.venue_name || "会場未設定"}</div><div class="popup-actions"><a href="${e.url}" target="_blank" rel="noopener noreferrer">詳細ページ</a>${shareAttr}</div>`;
-        const popupShareBtn = popupEl.querySelector(".popup-share-btn");
-        if (popupShareBtn) {
-          popupShareBtn.addEventListener("click", () => {
+        const pTitle = document.createElement("div");
+        pTitle.className = "popup-title";
+        pTitle.textContent = e.title;
+        const pTime = document.createElement("div");
+        pTime.className = "popup-meta";
+        pTime.textContent = formatStartForPopup(e);
+        const pVenue = document.createElement("div");
+        pVenue.className = "popup-meta";
+        pVenue.textContent = e.venue_name || "会場未設定";
+        const pActions = document.createElement("div");
+        pActions.className = "popup-actions";
+        const pLink = document.createElement("a");
+        pLink.href = e.url;
+        pLink.target = "_blank";
+        pLink.rel = "noopener noreferrer";
+        pLink.textContent = "詳細ページ";
+        pActions.appendChild(pLink);
+        if (navigator.share) {
+          const pShareBtn = document.createElement("button");
+          pShareBtn.type = "button";
+          pShareBtn.className = "popup-share-btn";
+          pShareBtn.textContent = "共有";
+          pShareBtn.addEventListener("click", () => {
+            const shareUrl = new URL(location.href);
+            shareUrl.searchParams.set("q", e.title.slice(0, 30));
             navigator.share({
               title: e.title,
               text: `${e.title}\n${formatStartForPopup(e)} ${e.venue_name || ""}\n`,
-              url: e.url,
+              url: shareUrl.toString(),
             }).catch(() => {});
           });
+          pActions.appendChild(pShareBtn);
         }
-        marker.bindPopup(popupEl, { maxWidth: 280, minWidth: 200 });
+        popupEl.appendChild(pTitle);
+        popupEl.appendChild(pTime);
+        popupEl.appendChild(pVenue);
+        popupEl.appendChild(pActions);
+        marker.bindPopup(popupEl, { maxWidth: 280, minWidth: 200, autoPanPaddingBottomRight: L.point(10, isMobile() ? 70 : 10) });
         marker._eventIdx = i;
         bounds.push([lat, lng]);
         globalMarkerMap.set(i, { marker, lat, lng });
@@ -418,7 +500,7 @@ function render(items, options = {}) {
       }
     }
     markerLayer.addLayers(markers);
-    lastMarkerIds = currentMarkerIds;
+    lastMarkerFingerprint = markerFp;
   }
 
   const frag = document.createDocumentFragment();
@@ -432,7 +514,7 @@ function render(items, options = {}) {
     if (sortByDistance && userLocation) {
       let km = null;
       if (distCache) {
-        const dist = distCache.get(e.id);
+        const dist = distCache.get(e);
         km = dist !== Infinity ? dist : null;
       } else {
         const eLat = parseFiniteCoord(e.lat);
@@ -453,60 +535,93 @@ function render(items, options = {}) {
 
     const card = document.createElement("article");
     card.className = "card";
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
     card.style.setProperty("--i", String(i));
-    let distHtml = "";
+    let distText = "";
     if (userLocation) {
       let km = null;
-      if (distCache && distCache.has(e.id)) {
-        const dist = distCache.get(e.id);
+      if (distCache && distCache.has(e)) {
+        const dist = distCache.get(e);
         if (dist !== Infinity) km = dist;
       } else {
         const eLat = parseFiniteCoord(e.lat);
         const eLng = parseFiniteCoord(e.lng);
         if (eLat !== null && eLng !== null) km = haversineDist(userLocation.lat, userLocation.lng, eLat, eLng);
       }
-      if (km !== null) distHtml = `<div class="meta">距離: ${distanceLabel(km)}</div>`;
+      if (km !== null) distText = `距離: ${distanceLabel(km)}`;
     }
     const badge = getDayBadge(e.starts_at);
-    const badgeHtml = badge === "today" ? '<span class="day-badge today">今日</span>' : badge === "tomorrow" ? '<span class="day-badge tomorrow">明日</span>' : "";
-    const shareBtn = navigator.share ? `<button type="button" class="share-btn" data-share="${i}">共有</button>` : "";
     const hasCoord = parseFiniteCoord(e.lat) !== null && parseFiniteCoord(e.lng) !== null;
-    const noMapTag = hasCoord ? "" : '<span class="no-map-tag">地図なし</span>';
-    card.innerHTML = `
-      <h3>${badgeHtml}${e.title}</h3>
-      <div class="meta">開始: ${formatStartLabel(e)}</div>
-      <div class="meta">場所: ${e.venue_name || "会場未設定"} ${e.address || ""} ${noMapTag}</div>
-      ${distHtml}
-      <div class="meta">ソース: ${e.source_label || e.source || "unknown"}</div>
-      <div class="card-actions">
-        <a href="${e.url}" target="_blank" rel="noopener noreferrer">詳細ページ</a>
-        ${shareBtn}
-      </div>
-    `;
-    const shareBtnEl = card.querySelector(".share-btn");
-    if (shareBtnEl) {
+    const h3 = document.createElement("h3");
+    if (badge === "today" || badge === "tomorrow") {
+      const badgeSpan = document.createElement("span");
+      badgeSpan.className = `day-badge ${badge}`;
+      badgeSpan.textContent = badge === "today" ? "今日" : "明日";
+      h3.appendChild(badgeSpan);
+    }
+    h3.appendChild(document.createTextNode(e.title));
+    const cat = categorizeEvent(e.title);
+    if (cat) {
+      const catSpan = document.createElement("span");
+      catSpan.className = `category-tag cat-${cat.key}`;
+      catSpan.textContent = cat.label;
+      h3.appendChild(document.createTextNode(" "));
+      h3.appendChild(catSpan);
+    }
+    card.appendChild(h3);
+    const metaStart = document.createElement("div");
+    metaStart.className = "meta";
+    metaStart.textContent = `開始: ${formatStartLabel(e)}`;
+    card.appendChild(metaStart);
+    const metaPlace = document.createElement("div");
+    metaPlace.className = "meta";
+    metaPlace.textContent = `場所: ${e.venue_name || "会場未設定"} ${e.address || ""}`;
+    if (!hasCoord) {
+      const noMapSpan = document.createElement("span");
+      noMapSpan.className = "no-map-tag";
+      noMapSpan.textContent = "地図なし";
+      metaPlace.appendChild(document.createTextNode(" "));
+      metaPlace.appendChild(noMapSpan);
+    }
+    card.appendChild(metaPlace);
+    if (distText) {
+      const metaDist = document.createElement("div");
+      metaDist.className = "meta";
+      metaDist.textContent = distText;
+      card.appendChild(metaDist);
+    }
+    const metaSrc = document.createElement("div");
+    metaSrc.className = "meta";
+    metaSrc.textContent = `ソース: ${e.source_label || e.source || "unknown"}`;
+    card.appendChild(metaSrc);
+    const cardActions = document.createElement("div");
+    cardActions.className = "card-actions";
+    const cardLink = document.createElement("a");
+    cardLink.href = e.url;
+    cardLink.target = "_blank";
+    cardLink.rel = "noopener noreferrer";
+    cardLink.textContent = "詳細ページ";
+    cardActions.appendChild(cardLink);
+    if (navigator.share) {
+      const shareBtnEl = document.createElement("button");
+      shareBtnEl.type = "button";
+      shareBtnEl.className = "share-btn";
+      shareBtnEl.textContent = "共有";
       shareBtnEl.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        const venue = e.venue_name || "";
-        const dateStr = formatStartLabel(e);
+        const shareUrl = new URL(location.href);
+        shareUrl.searchParams.set("q", e.title.slice(0, 30));
         navigator.share({
           title: e.title,
-          text: `${e.title}\n${dateStr} ${venue}\n`,
-          url: e.url,
+          text: `${e.title}\n${formatStartLabel(e)} ${e.venue_name || ""}\n`,
+          url: shareUrl.toString(),
         }).catch(() => {});
       });
+      cardActions.appendChild(shareBtnEl);
     }
+    card.appendChild(cardActions);
     card.dataset.idx = String(i);
-    const idx = i;
-    card.addEventListener("click", (ev) => {
-      if (ev.target.tagName === "A" || ev.target.closest(".share-btn")) return;
-      const entry = globalMarkerMap.get(idx);
-      if (entry) {
-        if (isMobile()) switchTab("map");
-        map.setView(entry.marker.getLatLng(), 16);
-        entry.marker.openPopup();
-      }
-    });
     card.style.cursor = "pointer";
     frag.appendChild(card);
   }
@@ -594,11 +709,17 @@ function syncUrlParams() {
   if (searchQuery) params.set("q", searchQuery);
   const qs = params.toString();
   const newUrl = qs ? `${location.pathname}?${qs}` : location.pathname;
-  history.replaceState(null, "", newUrl);
+  history.replaceState({ tab: currentTab }, "", newUrl);
 }
 
 function restoreFromUrl() {
   const params = new URLSearchParams(location.search);
+  // Handle manifest shortcuts (e.g. ?preset=today)
+  if (params.has("preset")) {
+    const range = computePresetRange(params.get("preset"));
+    document.getElementById("fromDate").value = formatDateValue(range.from);
+    document.getElementById("untilDate").value = formatDateValue(range.until);
+  }
   if (params.has("from")) document.getElementById("fromDate").value = params.get("from");
   if (params.has("until")) document.getElementById("untilDate").value = params.get("until");
   if (params.has("prefs")) {
@@ -632,9 +753,14 @@ function applyFiltersAndRender(options = {}) {
   const autoFit = options.autoFit === true;
   const todayStart = getJstToday();
 
-  // 開始日・終了日を取得
-  const fromDate = parseDateValue(document.getElementById("fromDate").value) || todayStart;
-  const untilDate = parseDateValue(document.getElementById("untilDate").value);
+  // 開始日・終了日を取得（逆転時は自動スワップ）
+  let fromDate = parseDateValue(document.getElementById("fromDate").value) || todayStart;
+  let untilDate = parseDateValue(document.getElementById("untilDate").value);
+  if (fromDate && untilDate && fromDate > untilDate) {
+    const tmp = fromDate; fromDate = untilDate; untilDate = tmp;
+    document.getElementById("fromDate").value = formatDateValue(fromDate);
+    document.getElementById("untilDate").value = formatDateValue(untilDate);
+  }
   const cutoff = untilDate ? new Date(untilDate.getTime() + 86400000) : new Date(todayStart.getTime() + 30 * 86400000);
 
   let items = lastFetchedItems.filter((e) => {
@@ -650,7 +776,7 @@ function applyFiltersAndRender(options = {}) {
   if (selectedPrefs.size > 0) {
     items = items.filter((e) => {
       const pref = getPrefForEvent(e);
-      return pref ? selectedPrefs.has(pref) : true;
+      return selectedPrefs.has(pref);
     });
   }
 
@@ -663,16 +789,16 @@ function applyFiltersAndRender(options = {}) {
     });
   }
 
-  // 距離ソート
+  // 距離ソート (WeakMap keyed by event object to avoid duplicate-ID collisions)
   let distCache = null;
   if (sortByDistance && userLocation) {
-    distCache = new Map();
+    distCache = new WeakMap();
     for (const e of items) {
       const lat = parseFiniteCoord(e.lat);
       const lng = parseFiniteCoord(e.lng);
-      distCache.set(e.id, lat !== null && lng !== null ? haversineDist(userLocation.lat, userLocation.lng, lat, lng) : Infinity);
+      distCache.set(e, lat !== null && lng !== null ? haversineDist(userLocation.lat, userLocation.lng, lat, lng) : Infinity);
     }
-    items.sort((a, b) => distCache.get(a.id) - distCache.get(b.id));
+    items.sort((a, b) => distCache.get(a) - distCache.get(b));
   }
 
   // ステータス表示
@@ -689,6 +815,7 @@ function applyFiltersAndRender(options = {}) {
 async function loadMetadata() {
   try {
     const res = await fetch("./data/metadata.json");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     REGION_GROUPS = data.regions || [];
     PREF_CENTERS = data.pref_centers || {};
@@ -699,7 +826,13 @@ async function loadMetadata() {
     }
   } catch (err) {
     console.error("Failed to load metadata:", err);
+    setStatus("地域フィルタの読み込みに失敗しました。再読み込みしてください。");
   }
+}
+
+function hideMapLoading() {
+  const el = document.getElementById("mapLoading");
+  if (el) el.classList.add("hidden");
 }
 
 async function loadEvents() {
@@ -708,16 +841,28 @@ async function loadEvents() {
 
   try {
     const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "fetch failed");
 
-    lastFetchedItems = data.items.slice().sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+    lastFetchedItems = data.items.filter(e => e.starts_at).sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
     lastDateText = data.date_jst;
     lastWarningText = data.warning || "";
+    hideMapLoading();
     applyFiltersAndRender({ autoFit: selectedPrefs.size === 0 });
   } catch (err) {
-    setStatus(`取得失敗: ${err.message}`);
-    render([], { autoFit: false });
+    hideMapLoading();
+    const isOffline = !navigator.onLine;
+    const msg = isOffline ? "オフラインです。接続を確認してください。" : `取得失敗: ${err.message}`;
+    setStatus(msg);
+    // Show retry button
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.textContent = "再読み込み";
+    retryBtn.style.cssText = "margin-top:8px;width:auto;padding:8px 20px;font-size:14px;";
+    retryBtn.addEventListener("click", () => { retryBtn.remove(); loadEvents(); });
+    statusEl.appendChild(document.createElement("br"));
+    statusEl.appendChild(retryBtn);
+    render([], { autoFit: false, isError: true });
   }
 }
 
@@ -744,6 +889,7 @@ const nearbyBtn = document.getElementById("nearbyBtn");
 nearbyBtn.addEventListener("click", () => {
   if (sortByDistance) {
     sortByDistance = false;
+    userLocation = null;
     nearbyBtn.classList.remove("active");
     nearbyBtn.textContent = "現在地から近い順";
     if (userLocationMarker) {
@@ -758,8 +904,10 @@ nearbyBtn.addEventListener("click", () => {
     return;
   }
   nearbyBtn.textContent = "取得中...";
+  nearbyBtn.disabled = true;
   navigator.geolocation.getCurrentPosition(
     (pos) => {
+      nearbyBtn.disabled = false;
       userLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       sortByDistance = true;
       nearbyBtn.classList.add("active");
@@ -776,6 +924,7 @@ nearbyBtn.addEventListener("click", () => {
       applyFiltersAndRender({ autoFit: false });
     },
     (err) => {
+      nearbyBtn.disabled = false;
       nearbyBtn.textContent = "現在地から近い順";
       setStatus(`位置情報を取得できません: ${err.message}`);
     },
@@ -863,12 +1012,33 @@ const mobileTabs = document.querySelectorAll(".mobile-tab");
 const sideEl = document.querySelector(".side");
 const mainEl = document.querySelector("main");
 
-function switchTab(target) {
-  mobileTabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === target));
+let currentTab = "";
+function switchTab(target, pushState = true) {
+  if (target === currentTab) return;
+  currentTab = target;
+  mobileTabs.forEach((t) => {
+    const isActive = t.dataset.tab === target;
+    t.classList.toggle("active", isActive);
+    t.setAttribute("aria-selected", String(isActive));
+  });
   sideEl.classList.toggle("show", target === "list");
   mainEl.classList.toggle("show", target === "map");
   if (target === "map") map.invalidateSize();
+  // Android戻るボタン対応: タブ遷移時にhistory state追加
+  if (pushState && isMobile()) {
+    history.pushState({ tab: target }, "");
+  }
 }
+
+// Android戻るボタンでタブを戻す
+window.addEventListener("popstate", (e) => {
+  if (!isMobile()) return;
+  if (e.state && e.state.tab) {
+    switchTab(e.state.tab, false);
+  } else if (currentTab === "list") {
+    switchTab("map", false);
+  }
+});
 
 function isMobile() {
   return window.matchMedia("(max-width: 900px)").matches;
@@ -876,7 +1046,14 @@ function isMobile() {
 
 function updateTabBadge(count) {
   const listTab = document.querySelector('.mobile-tab[data-tab="list"]');
-  if (listTab) listTab.innerHTML = `リスト <span class="tab-badge">(${count})</span>`;
+  if (listTab) {
+    listTab.textContent = "";
+    listTab.appendChild(document.createTextNode("リスト "));
+    const badge = document.createElement("span");
+    badge.className = "tab-badge";
+    badge.textContent = `(${count})`;
+    listTab.appendChild(badge);
+  }
 }
 
 mobileTabs.forEach((tab) => {
@@ -889,27 +1066,40 @@ let touchStartY = 0;
 const SWIPE_THRESHOLD = 50;
 const layoutEl = document.querySelector(".layout");
 
+let touchStartTarget = null;
 layoutEl.addEventListener("touchstart", (e) => {
   touchStartX = e.touches[0].clientX;
   touchStartY = e.touches[0].clientY;
+  touchStartTarget = e.target;
 }, { passive: true });
 
 layoutEl.addEventListener("touchend", (e) => {
   if (!isMobile()) return;
+  // マップ・input・button上のスワイプは無視（パン/操作と干渉防止）
+  if (touchStartTarget && (touchStartTarget.closest("#map") || touchStartTarget.closest("input") || touchStartTarget.closest("button"))) return;
   const dx = e.changedTouches[0].clientX - touchStartX;
   const dy = e.changedTouches[0].clientY - touchStartY;
-  if (Math.abs(dx) > SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * 1.5) {
-    if (dx < 0) switchTab("map");
-    else switchTab("list");
+  if (Math.abs(dx) > SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * 2) {
+    if (dx < 0 && sideEl.classList.contains("show")) switchTab("map");
+    else if (dx > 0 && mainEl.classList.contains("show")) switchTab("list");
   }
 }, { passive: true });
 
-// 初期状態: モバイルではマップタブをアクティブに + フィルター折りたたみ
+// 初期状態: モバイルではタブ復元 + フィルター折りたたみ
 if (isMobile()) {
-  switchTab("map");
+  // PWAショートカット(?preset=等)からの起動時はsessionStorage復元をスキップ
+  const hasFreshIntent = location.search.length > 0;
+  const savedTab = hasFreshIntent ? "map" : (sessionStorage.getItem("currentTab") || "map");
+  switchTab(savedTab, false);
+  history.replaceState({ tab: savedTab }, "");
   const controlsSection = document.querySelector(".controls-section");
   if (controlsSection) controlsSection.removeAttribute("open");
 }
+
+// タブ状態をsessionStorageに保存（リロード対応）
+window.addEventListener("beforeunload", () => {
+  if (isMobile()) sessionStorage.setItem("currentTab", currentTab);
+});
 
 // リセットボタン
 document.getElementById("resetBtn").addEventListener("click", () => {
@@ -917,6 +1107,7 @@ document.getElementById("resetBtn").addEventListener("click", () => {
   searchQuery = "";
   document.getElementById("searchInput").value = "";
   sortByDistance = false;
+  userLocation = null;
   nearbyBtn.classList.remove("active");
   nearbyBtn.textContent = "現在地から近い順";
   if (userLocationMarker) {
@@ -928,6 +1119,18 @@ document.getElementById("resetBtn").addEventListener("click", () => {
   map.setView([35.9, 139.7], 8);
   applyFiltersAndRender({ autoFit: false });
 });
+
+// ビューポート高さ安定化（iOS Safari アドレスバー伸縮対策）+ ヘッダー高さ計測
+function syncLayout() {
+  const vh = window.innerHeight * 0.01;
+  document.documentElement.style.setProperty("--vh", vh + "px");
+  const header = document.querySelector("header");
+  if (header) {
+    document.documentElement.style.setProperty("--header-h", header.offsetHeight + "px");
+  }
+}
+syncLayout();
+window.addEventListener("resize", syncLayout);
 
 // --- Initialization ---
 async function init() {
@@ -941,4 +1144,12 @@ async function init() {
   loadEvents();
 }
 
-init();
+init().catch((err) => {
+  console.error("Fatal init error:", err);
+  const statusEl = document.getElementById("status");
+  if (statusEl) statusEl.textContent = `初期化エラー: ${err.message}。ページを再読み込みしてください。`;
+});
+
+window.addEventListener("unhandledrejection", (ev) => {
+  console.error("Unhandled rejection:", ev.reason);
+});

@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://ujitoko.github.io/child-center-event-map-site/sitemap.xml
